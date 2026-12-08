@@ -8,6 +8,7 @@ import numpy as np
 from .sherpa_common import (
     cohere_paths,
     ensure_sherpa_tarball,
+    hotwords_comma,
     normalize_cohere_model_id,
     offline_stream_text,
     onnx_provider,
@@ -16,6 +17,7 @@ from .sherpa_common import (
 _RECOGNIZER: Any = None
 _MODEL_ID = ""
 _LANGUAGE = "en"
+_HOTWORDS = ""
 
 
 def available() -> bool:
@@ -25,6 +27,12 @@ def available() -> bool:
         return hasattr(sherpa_onnx.OfflineRecognizer, "from_cohere_transcribe")
     except ImportError:
         return False
+
+
+def set_hotwords(terms: object) -> None:
+    """Best-effort dictionary bias. Cohere has no official custom vocabulary API."""
+    global _HOTWORDS
+    _HOTWORDS = hotwords_comma(terms) or ""
 
 
 def load(model_id: str, device: str, model_dir: str | None, language: str = "en") -> None:
@@ -52,10 +60,11 @@ def load(model_id: str, device: str, model_dir: str | None, language: str = "en"
 
 
 def unload() -> None:
-    global _RECOGNIZER, _MODEL_ID, _LANGUAGE
+    global _RECOGNIZER, _MODEL_ID, _LANGUAGE, _HOTWORDS
     _RECOGNIZER = None
     _MODEL_ID = ""
     _LANGUAGE = "en"
+    _HOTWORDS = ""
 
 
 def is_loaded() -> bool:
@@ -70,15 +79,26 @@ def language() -> str:
     return _LANGUAGE
 
 
-def transcribe_pcm_i16(pcm: bytes, sample_rate: int) -> tuple[str, float]:
-    if _RECOGNIZER is None:
-        return "", 0.0
-    samples = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0
+def _prepare_stream() -> Any:
     stream = _RECOGNIZER.create_stream()
     try:
         stream.set_option("language", _LANGUAGE)
     except Exception:
         pass
+    if _HOTWORDS:
+        # Official Cohere models do not document custom vocab; sherpa may ignore this.
+        try:
+            stream.set_option("hotwords", _HOTWORDS)
+        except Exception:
+            pass
+    return stream
+
+
+def transcribe_pcm_i16(pcm: bytes, sample_rate: int) -> tuple[str, float]:
+    if _RECOGNIZER is None:
+        return "", 0.0
+    samples = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0
+    stream = _prepare_stream()
     stream.accept_waveform(sample_rate, samples)
     _RECOGNIZER.decode_stream(stream)
     text = offline_stream_text(stream)
@@ -109,11 +129,7 @@ def transcribe_file(path: str) -> str:
     if _RECOGNIZER is None:
         raise RuntimeError("Cohere Transcribe model not loaded")
     samples, sr = _read_audio_f32(path)
-    stream = _RECOGNIZER.create_stream()
-    try:
-        stream.set_option("language", _LANGUAGE)
-    except Exception:
-        pass
+    stream = _prepare_stream()
     stream.accept_waveform(sr, samples)
     _RECOGNIZER.decode_stream(stream)
     return offline_stream_text(stream)

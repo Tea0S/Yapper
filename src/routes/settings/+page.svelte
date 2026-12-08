@@ -1154,7 +1154,7 @@
       <label class="check"><input type="checkbox" bind:checked={backgroundDictation} disabled={liveDictationExperimental} />Process completed phrases while I speak</label>
       <p class="field-hint">Process phrases during pauses to reduce the wait after recording. Live preview takes priority when enabled.</p>
       <label class="check"><input type="checkbox" bind:checked={dictionaryHints} />Help recognition use my dictionary words</label>
-      <p class="field-hint">Biases Whisper and Moonshine live preview toward dictionary terms. Restart the engine after adding words.</p>
+      <p class="field-hint">Biases Whisper (and Moonshine live preview) toward dictionary terms. Parakeet uses hotwords when the model supports them. Cohere has no custom vocabulary — preferred spellings/casing still apply after transcription. Restart the engine after adding words.</p>
     <div class="field">
       <label for="eng">Speech engine</label>
       <select id="eng" bind:value={engine}>

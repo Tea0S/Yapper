@@ -1352,6 +1352,7 @@ async fn engine_start_inner(app: &tauri::AppHandle, state: &AppState) -> Result<
             .map_err(|e| e.to_string())?
             .unwrap_or_else(|| "whisper".into());
         let whisper = whisper_decode_options_from_db(&conn);
+        let keyterms = dictionary_keyterms(&conn);
         let init = SidecarIn::Init {
             model,
             device: "cpu".into(),
@@ -1361,6 +1362,7 @@ async fn engine_start_inner(app: &tauri::AppHandle, state: &AppState) -> Result<
             engine,
             lazy_load: false,
             whisper: Some(whisper),
+            keyterms,
         };
         bridge
             .tx
@@ -1443,6 +1445,7 @@ async fn engine_start_inner(app: &tauri::AppHandle, state: &AppState) -> Result<
         .map(|s| s.as_str())
         .unwrap_or("(none)");
     let whisper = whisper_decode_options_from_db(&conn);
+    let keyterms = dictionary_keyterms(&conn);
     eprintln!(
         "[yapper] sidecar Init: model={model} device={device} compute={compute} mock={mock} lazy_load={lazy_whisper} model_dir={model_dir_disp}"
     );
@@ -1456,6 +1459,7 @@ async fn engine_start_inner(app: &tauri::AppHandle, state: &AppState) -> Result<
             engine,
             lazy_load: lazy_whisper,
             whisper: Some(whisper),
+            keyterms,
         })
         .await?;
 

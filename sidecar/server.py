@@ -384,6 +384,7 @@ def store_config(
     engine: str,
     mock: bool,
     whisper: Optional[dict[str, Any]] = None,
+    keyterms: Optional[list[Any]] = None,
 ) -> None:
     CONFIG.clear()
     CONFIG["model"] = model
@@ -393,10 +394,20 @@ def store_config(
     CONFIG["engine"] = engine
     CONFIG["mock"] = mock
     CONFIG["whisper"] = dict(whisper) if isinstance(whisper, dict) else {}
+    CONFIG["keyterms"] = list(keyterms) if isinstance(keyterms, list) else []
     lang = ""
     if isinstance(whisper, dict):
         lang = str(whisper.get("language") or "").strip()
     CONFIG["language"] = lang or "en"
+
+
+def _apply_dictionary_hotwords() -> None:
+    terms = CONFIG.get("keyterms") or []
+    engine = (CONFIG.get("engine") or "whisper").lower()
+    if engine == "parakeet":
+        parakeet_sherpa.set_hotwords(terms)
+    elif engine == "cohere":
+        cohere_sherpa.set_hotwords(terms)
 
 
 def load_parakeet_for_config(model: str, device: str, model_dir: Optional[str]) -> None:
@@ -404,6 +415,7 @@ def load_parakeet_for_config(model: str, device: str, model_dir: Optional[str]) 
     USE_MLX = False
     report_progress("loading", "Preparing Parakeet recognition model...")
     parakeet_sherpa.load(model, device, model_dir)
+    _apply_dictionary_hotwords()
     MODEL = object()
     MODEL_NAME = parakeet_sherpa.model_id()
 
@@ -414,6 +426,7 @@ def load_cohere_for_config(model: str, device: str, model_dir: Optional[str]) ->
     report_progress("loading", "Preparing Cohere Transcribe recognition model...")
     lang = str(CONFIG.get("language") or "en").strip() or "en"
     cohere_sherpa.load(model, device, model_dir, language=lang)
+    _apply_dictionary_hotwords()
     MODEL = object()
     MODEL_NAME = cohere_sherpa.model_id()
 
@@ -810,7 +823,9 @@ def handle_init(msg: dict) -> None:
 
     whisper_raw = msg.get("whisper")
     whisper_dict = whisper_raw if isinstance(whisper_raw, dict) else None
-    store_config(model, dev, compute, model_dir, engine, MOCK, whisper_dict)
+    keyterms_raw = msg.get("keyterms")
+    keyterms_list = keyterms_raw if isinstance(keyterms_raw, list) else []
+    store_config(model, dev, compute, model_dir, engine, MOCK, whisper_dict, keyterms_list)
     sys.stderr.write(
         f"yapper-sidecar: handle_init model={model!r} device={dev!r} compute={compute!r} engine={engine!r} "
         f"mock={MOCK} lazy_load={lazy_load} model_dir={model_dir!r}\n"
