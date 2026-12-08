@@ -1,5 +1,6 @@
 # Push to main (when package.json version has no matching tag yet) OR push tag v*
 # → build Windows + macOS installers, merge updater manifest, publish GitHub Release.
+# Also: Actions → Release → Run workflow (optional force rebuild of the current version).
 #
 # Required repo secret:
 #   TAURI_SIGNING_PRIVATE_KEY — minisign private key (updater artifacts)
@@ -12,8 +13,8 @@
 #   APPLE_SIGNING_IDENTITY (optional override)
 #
 # Workflow: bump version in package.json / Cargo.toml / tauri.conf.json, merge to main.
-# CI creates tag v{version} and publishes the release. Subsequent main commits skip until the next bump.
-# Manual tag pushes (v*) still work for rebuilds.
+# CI creates tag v{version} and publishes the release (with latest.json for the auto-updater).
+# Subsequent main commits skip until the next bump. Manual tag pushes (v*) still work for rebuilds.
 
 name: Release
 
@@ -22,13 +23,20 @@ on:
     branches: [main]
     tags:
       - "v*"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Build and publish even if the version tag already exists (rebuild / retry)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
 
 concurrency:
   group: release-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Do not cancel an in-flight multi-platform release when a follow-up push lands.
+  cancel-in-progress: false
 
 jobs:
   resolve-tag:
@@ -41,6 +49,9 @@ jobs:
 
       - id: out
         shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          FORCE_INPUT: ${{ github.event.inputs.force || '' }}
         run: |
           set -euo pipefail
           if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
@@ -59,8 +70,15 @@ jobs:
           TAG="v${VERSION}"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
 
+          # workflow_dispatch boolean inputs arrive as the strings "true" / "false".
+          if [[ "${EVENT_NAME}" == "workflow_dispatch" && "${FORCE_INPUT}" == "true" ]]; then
+            echo "Force rebuild requested for ${TAG}."
+            echo "should_release=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
           if git ls-remote --exit-code --tags origin "refs/tags/${TAG}" >/dev/null 2>&1; then
-            echo "Tag ${TAG} already exists — skipping release (bump version to ship again)."
+            echo "Tag ${TAG} already exists — skipping release (bump version to ship again, or Run workflow with force)."
             echo "should_release=false" >> "$GITHUB_OUTPUT"
           else
             echo "No tag ${TAG} yet — will build and publish."
@@ -298,6 +316,8 @@ jobs:
           target_commitish: ${{ github.sha }}
           name: ${{ needs.resolve-tag.outputs.tag }}
           generate_release_notes: true
+          # Allow workflow_dispatch force rebuilds to refresh assets / latest.json.
+          make_latest: true
           files: |
             release-out/*
         env:
