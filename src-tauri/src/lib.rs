@@ -1293,8 +1293,24 @@ async fn engine_status(state: State<'_, AppState>) -> Result<EngineStatus, Strin
 
 #[tauri::command]
 async fn engine_start(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<EngineStatus, String> {
-    let _engine = state.engine_lifecycle.try_lock().map_err(|_| "The engine is already starting or stopping. Please wait.".to_string())?;
-    engine_start_inner(&app, &state).await
+    let status = {
+        let _engine = state
+            .engine_lifecycle
+            .try_lock()
+            .map_err(|_| "The engine is already starting or stopping. Please wait.".to_string())?;
+        engine_start_inner(&app, &state).await?
+        // Drop the lifecycle lock before notifying the UI so `engine_status` can
+        // report ready (same ordering as the sidecar watchdog's engine-recovered).
+    };
+    if status.ready {
+        let _ = app.emit(
+            "engine-started",
+            serde_json::json!({
+                "message": status.message.clone().unwrap_or_else(|| "Inference engine ready.".into()),
+            }),
+        );
+    }
+    Ok(status)
 }
 
 async fn engine_start_inner(app: &tauri::AppHandle, state: &AppState) -> Result<EngineStatus, String> {
@@ -1481,24 +1497,43 @@ async fn engine_start_inner(app: &tauri::AppHandle, state: &AppState) -> Result<
 
 #[tauri::command]
 async fn engine_stop(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<(), String> {
-    let _engine = state.engine_lifecycle.try_lock().map_err(|_| "The engine is already starting or stopping. Please wait.".to_string())?;
-    let _capture = state.dictation.capture.try_lock().map_err(|_| "Recording is stopping. Try again shortly.".to_string())?;
-    if _capture.is_some() { return Err("Finish recording before stopping the engine".into()); }
-    let _jobs = state.dictation.work.try_lock().map_err(|_| "Wait for processing to finish before stopping the engine".to_string())?;
-    state.idle_run_id.fetch_add(1, Ordering::SeqCst);
-    state.ptt_session_active.store(false, Ordering::SeqCst);
-    state.inference_busy.store(false, Ordering::SeqCst);
-    state.local_model_in_memory.store(false, Ordering::SeqCst);
-    if let Some(s) = state.sidecar.lock().await.take() {
-        let _ = s.send(&SidecarIn::Shutdown).await;
+    {
+        let _engine = state
+            .engine_lifecycle
+            .try_lock()
+            .map_err(|_| "The engine is already starting or stopping. Please wait.".to_string())?;
+        let _capture = state
+            .dictation
+            .capture
+            .try_lock()
+            .map_err(|_| "Recording is stopping. Try again shortly.".to_string())?;
+        if _capture.is_some() {
+            return Err("Finish recording before stopping the engine".into());
+        }
+        let _jobs = state
+            .dictation
+            .work
+            .try_lock()
+            .map_err(|_| "Wait for processing to finish before stopping the engine".to_string())?;
+        state.idle_run_id.fetch_add(1, Ordering::SeqCst);
+        state.ptt_session_active.store(false, Ordering::SeqCst);
+        state.inference_busy.store(false, Ordering::SeqCst);
+        state.local_model_in_memory.store(false, Ordering::SeqCst);
+        if let Some(s) = state.sidecar.lock().await.take() {
+            let _ = s.send(&SidecarIn::Shutdown).await;
+        }
+        if let Some(r) = state.remote.lock().await.take() {
+            let _ = r.tx.send(SidecarIn::Shutdown);
+        }
+        if let Ok(mut g) = state.hud_phase.lock() {
+            *g = HudPhase::Hidden;
+        }
+        hud::hide(&app);
     }
-    if let Some(r) = state.remote.lock().await.take() {
-        let _ = r.tx.send(SidecarIn::Shutdown);
-    }
-    if let Ok(mut g) = state.hud_phase.lock() {
-        *g = HudPhase::Hidden;
-    }
-    hud::hide(&app);
+    let _ = app.emit(
+        "engine-stopped",
+        serde_json::json!({ "message": "Inference engine stopped." }),
+    );
     Ok(())
 }
 

@@ -209,9 +209,42 @@
         };
       }
     }).then((u) => unsubs.push(u));
+    // Settings "Save & restart" (and Home start/stop) emit these after the lifecycle
+    // lock drops so the Home panel can catch up even if it mounted mid-restart.
+    void listen<{ message?: string }>("engine-started", async (ev) => {
+      starting = false;
+      lastError = null;
+      try {
+        engine = await invoke<EngineState>("engine_status");
+      } catch {
+        engine = {
+          ready: true,
+          mode: "local",
+          message: ev.payload?.message ?? "Inference engine ready.",
+        };
+      }
+    }).then((u) => unsubs.push(u));
+    void listen<{ message?: string }>("engine-stopped", async () => {
+      starting = false;
+      try {
+        engine = await invoke<EngineState>("engine_status");
+      } catch {
+        engine = { ready: false, mode: "none", message: "Engine not started" };
+      }
+    }).then((u) => unsubs.push(u));
     const id = setInterval(() => {
       if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
       void refreshJobs();
+      // Keep Home in sync with Settings restarts / lifecycle transitions. The pill
+      // polls hud_snapshot separately; without this, Home can stay on "Engine off".
+      if (!engine?.ready || engine?.mode === "starting" || starting || stopping) {
+        void refreshStatus().then(() => {
+          if (engine?.ready) {
+            starting = false;
+            lastError = null;
+          }
+        });
+      }
       void invoke<{ message: string }>("engine_progress").then(p => engineProgress = p.message).catch(() => {});
       void invoke<{ device: string; notice: string; error: string; recording: boolean }>("microphone_status").then(m => {
         microphoneName = m.device; microphoneNotice = m.notice; microphoneError = m.error;
@@ -367,6 +400,7 @@
       <ul class="whats-new-list">
         <li>Fixed Cohere Transcribe failing with OfflineRecognizer get_result on sherpa-onnx 2.x</li>
         <li>Same offline result fix for Parakeet engines</li>
+        <li>Home now shows Engine running after Save &amp; restart from Settings</li>
       </ul>
     </div>
   {/if}
@@ -429,7 +463,7 @@
 
   <!-- Screen reader + live updates when status changes -->
   <div class="sr-only" aria-live="polite" aria-atomic="true">
-    {#if starting}
+    {#if starting || engine?.mode === "starting"}
       Getting dictation ready.
     {:else if stopping}
       Stopping dictation.
@@ -442,7 +476,7 @@
     {/if}
   </div>
 
-  {#if starting}
+  {#if starting || engine?.mode === "starting"}
     <div class="panel status starting" role="status">
       <span class="pulse" aria-hidden="true"></span>
       <div>
