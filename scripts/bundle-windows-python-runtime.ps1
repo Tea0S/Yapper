@@ -60,7 +60,24 @@ New-Item -ItemType Directory -Path $Dest -Force | Out-Null
 $ZipPath = Join-Path ([System.IO.Path]::GetTempPath()) $ZipName
 Save-RemoteFile -Urls @($ZipUrl) -OutPath $ZipPath
 try {
-    Expand-Archive -Path $ZipPath -DestinationPath $Dest -Force
+    # Expand-Archive -Force breaks on some PowerShell 7 / .NET combos (Windows Server 2025
+    # runners): ExtractToDirectory overload mismatch. Dest is always empty above, so unzip
+    # without overwrite via ZipFile or tar.
+    $extracted = $false
+    $tar = Get-Command tar.exe -ErrorAction SilentlyContinue
+    if ($tar) {
+        & tar.exe -xf $ZipPath -C $Dest
+        if ($LASTEXITCODE -eq 0) {
+            $extracted = $true
+        }
+        else {
+            Write-Warning "tar extract failed (exit $LASTEXITCODE); trying ZipFile API"
+        }
+    }
+    if (-not $extracted) {
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        [System.IO.Compression.ZipFile]::ExtractToDirectory($ZipPath, $Dest)
+    }
 } finally {
     Remove-Item $ZipPath -Force -ErrorAction SilentlyContinue
 }

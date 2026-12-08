@@ -134,9 +134,18 @@ xattr -cr /Applications/Yapper.app
 
 Optional Apple Developer ID signing + notarization is wired in CI when these secrets exist: `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_API_KEY`, `APPLE_API_ISSUER`, `APPLE_API_KEY_PATH_CONTENT` (and optionally `APPLE_SIGNING_IDENTITY`). See [Tauri macOS signing](https://v2.tauri.app/distribute/sign/macos/). Without them, releases still build; use `xattr` above.
 
-### Updater signing (optional)
+### GitHub Release + auto-updater
 
-Plain `npm run tauri build` does **not** produce signed updater artifacts and does **not** need `TAURI_SIGNING_PRIVATE_KEY`. To build with `createUpdaterArtifacts` (e.g. for GitHub releases), place the minisign secret at `src-tauri/.tauri/updater.key` (gitignored), then:
+Merging a **version bump** to `main` runs [`.github/workflows/release.yml`](.github/workflows/release.yml): it builds Windows + macOS installers, writes signed `latest.json`, creates tag `v{version}`, and publishes a GitHub Release. Installed apps poll `plugins.updater.endpoints` in `tauri.conf.json` (`…/releases/latest/download/latest.json`).
+
+- Bump `package.json`, lockfile version fields, `src-tauri/Cargo.toml`, `Cargo.lock` (Yapper entry), and `tauri.conf.json` together (see `AGENTS.md`).
+- Required secret: `TAURI_SIGNING_PRIVATE_KEY`.
+- To retry a failed build without bumping again: **Actions → Release → Run workflow** and enable **force**.
+- Manual tag push (`v*`) also triggers a release.
+
+### Updater signing (local packs)
+
+Plain `npm run tauri build` does **not** produce signed updater artifacts and does **not** need `TAURI_SIGNING_PRIVATE_KEY`. To build with `createUpdaterArtifacts` locally, place the minisign secret at `src-tauri/.tauri/updater.key` (gitignored), then:
 
 - **macOS:** `npm run pack:mac` or `npm run pack:release:mac` (runs `scripts/pack-with-updater-signing.sh`, which merges `src-tauri/tauri.updater-release.conf.json`).
 - **Windows:** existing `npm run pack` / `pack:release` (PowerShell script loads the same key file and uses the same merge).
