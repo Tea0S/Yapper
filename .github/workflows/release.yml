@@ -187,10 +187,14 @@ jobs:
           }
           Get-ChildItem upload | Format-Table Name, Length
 
-      - name: Upload Windows installers to release
+      - name: Upload Windows installers to draft release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.resolve-tag.outputs.tag }}
+          # Must stay draft until publish adds latest.json and both platforms finish.
+          # Omitting this undrafts as soon as Windows uploads, leaving a half release if
+          # macOS is cancelled/fails.
+          draft: true
           files: upload/*
           fail_on_unmatched_files: true
         env:
@@ -318,10 +322,11 @@ jobs:
           ls -la upload
           test -n "$(ls -A upload)"
 
-      - name: Upload macOS installers to release
+      - name: Upload macOS installers to draft release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.resolve-tag.outputs.tag }}
+          draft: true
           # .dmg.sig is only present when Apple signing is configured.
           files: upload/*
           fail_on_unmatched_files: true
