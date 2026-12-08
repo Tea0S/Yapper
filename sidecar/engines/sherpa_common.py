@@ -138,3 +138,18 @@ def cohere_paths(model_root: Path) -> tuple[str, str, str]:
         if not p.is_file():
             raise RuntimeError(f"Missing sherpa Cohere model file: {p}")
     return str(enc), str(dec), str(tok)
+
+
+def offline_stream_text(stream: object) -> str:
+    """Read transcript text from a sherpa-onnx OfflineStream after decode_stream.
+
+    sherpa-onnx 2.x exposes results on ``stream.result`` (``.text``). Older
+    wrappers used ``OfflineRecognizer.get_result(stream)``, which no longer exists.
+    """
+    result = getattr(stream, "result", None)
+    if result is None:
+        return ""
+    text = getattr(result, "text", None)
+    if text is None:
+        text = result
+    return str(text).strip()

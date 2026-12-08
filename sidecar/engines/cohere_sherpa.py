@@ -9,6 +9,7 @@ from .sherpa_common import (
     cohere_paths,
     ensure_sherpa_tarball,
     normalize_cohere_model_id,
+    offline_stream_text,
     onnx_provider,
 )
 
@@ -80,8 +81,7 @@ def transcribe_pcm_i16(pcm: bytes, sample_rate: int) -> tuple[str, float]:
         pass
     stream.accept_waveform(sample_rate, samples)
     _RECOGNIZER.decode_stream(stream)
-    result = _RECOGNIZER.get_result(stream)
-    text = (result.text if hasattr(result, "text") else str(result)).strip()
+    text = offline_stream_text(stream)
     duration = len(samples) / max(sample_rate, 1)
     return text, 0.01 if duration <= 0 else 0.05
 
@@ -116,5 +116,4 @@ def transcribe_file(path: str) -> str:
         pass
     stream.accept_waveform(sr, samples)
     _RECOGNIZER.decode_stream(stream)
-    result = _RECOGNIZER.get_result(stream)
-    return (result.text if hasattr(result, "text") else str(result)).strip()
+    return offline_stream_text(stream)
