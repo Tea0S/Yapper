@@ -109,7 +109,7 @@
   }
 
   let showWhatsNew = $state(false);
-  const WHATS_NEW_VERSION = "1.3.13";
+  const WHATS_NEW_VERSION = "1.3.14";
 
   type MicLevel = { rms: number; peak: number };
   let micLevel = $state<MicLevel>({ rms: 0, peak: 0 });
@@ -359,15 +359,14 @@
 
 <section class="hero">
   {#if showWhatsNew}
-    <div class="panel whats-new" role="region" aria-label="What's new in 1.3.13">
+    <div class="panel whats-new" role="region" aria-label="What's new in 1.3.14">
       <div class="whats-new-head">
-        <h2 class="whats-new-title">What’s new in 1.3.13</h2>
+        <h2 class="whats-new-title">What’s new in 1.3.14</h2>
         <button type="button" class="btn mini" onclick={dismissWhatsNew}>Dismiss</button>
       </div>
       <ul class="whats-new-list">
-        <li>Cohere Transcribe for high-accuracy local dictation (about 2.5 GB)</li>
-        <li>Parakeet Ultra and Redux model options</li>
-        <li>Faster Moonshine live preview, with dictionary word hints</li>
+        <li>Fixed Cohere Transcribe failing with OfflineRecognizer get_result on sherpa-onnx 2.x</li>
+        <li>Same offline result fix for Parakeet engines</li>
       </ul>
     </div>
   {/if}
