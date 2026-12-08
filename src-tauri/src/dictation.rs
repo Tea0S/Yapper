@@ -519,7 +519,7 @@ pub async fn benchmark_dictation(
         let elapsed = started.elapsed().as_secs_f64();
         let ratio = elapsed / seconds;
         Ok(Benchmark { audio_seconds: seconds, processing_seconds: elapsed, realtime_factor: ratio,
-            recommendation: if ratio > 0.7 { "Try the Fast Whisper preset. For English dictation, also compare Parakeet on this same recording." } else if ratio > 0.25 { "This setup keeps up with speech. Keep it, or try Fast for a shorter wait." } else { "This setup has speed to spare. Keep it, or compare Balanced / Accurate if you need fewer corrections." }.into() })
+            recommendation: if ratio > 0.7 { "Try the Fast Whisper preset, Parakeet, or Cohere Transcribe on this same recording." } else if ratio > 0.25 { "This setup keeps up with speech. Keep it, or try Fast for a shorter wait." } else { "This setup has speed to spare. Keep it, or compare Parakeet Ultra / Cohere if you need fewer corrections." }.into() })
     }.await;
     match &result {
         Ok(_) => set_status(&state, id, "ready", None).await,

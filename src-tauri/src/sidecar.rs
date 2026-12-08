@@ -71,6 +71,9 @@ pub enum SidecarIn {
         session_id: u64,
         engine: String,
         model: String,
+        /// Optional dictionary bias terms for Moonshine live preview (`keyterms`).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        keyterms: Vec<String>,
     },
     FeedAudio {
         session_id: u64,

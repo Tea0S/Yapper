@@ -1,7 +1,7 @@
 """Streaming live dictation via moonshine-voice."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -78,11 +78,31 @@ def _transcript_text(transcriber: Any) -> str:
     return _lines_to_text(lines)
 
 
+def _normalize_keyterms(raw: Any) -> list[str]:
+    if not raw:
+        return []
+    if isinstance(raw, str):
+        parts = [p.strip() for p in raw.split(",")]
+        return [p for p in parts if p]
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in raw:
+        t = str(item or "").strip()
+        if not t or t.casefold() in seen:
+            continue
+        seen.add(t.casefold())
+        out.append(t)
+        if len(out) >= 32:
+            break
+    return out
+
+
 @dataclass
 class StreamSession:
     session_id: int
     model_name: str
     model_dir: str | None
+    keyterms: list[str] = field(default_factory=list)
     transcriber: Any = None
     last_text: str = ""
     started: bool = False
@@ -94,11 +114,24 @@ class StreamSession:
 
         report("loading", "Preparing live preview model; missing files download on first use...")
         model_path, model_arch = resolve_model(self.model_name, self.model_dir)
+        options: dict[str, Any] = {
+            # Speculative decoding is default-on in 0.1.x; keep it explicit for clarity.
+            "use_speculative_decoding": True,
+            "decode_incomplete_lines": True,
+        }
+        if self.keyterms:
+            options["keyterms"] = ",".join(self.keyterms)
         self.transcriber = Transcriber(
             model_path=model_path,
             model_arch=model_arch,
             update_interval=0.25,
+            options=options,
         )
+        if self.keyterms and hasattr(self.transcriber, "set_keyterms"):
+            try:
+                self.transcriber.set_keyterms(self.keyterms)
+            except Exception:
+                pass
 
     def start(self) -> None:
         self._ensure()
@@ -129,12 +162,18 @@ class StreamSession:
 _SESSIONS: dict[int, StreamSession] = {}
 
 
-def start_session(session_id: int, model_name: str, model_dir: str | None) -> None:
+def start_session(
+    session_id: int,
+    model_name: str,
+    model_dir: str | None,
+    keyterms: Any = None,
+) -> None:
     """Register a session; model weights load on the first audio feed."""
     _SESSIONS[session_id] = StreamSession(
         session_id=session_id,
         model_name=model_name or "small_streaming",
         model_dir=model_dir,
+        keyterms=_normalize_keyterms(keyterms),
     )
 
 
