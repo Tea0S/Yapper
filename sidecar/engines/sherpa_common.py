@@ -140,6 +140,48 @@ def cohere_paths(model_root: Path) -> tuple[str, str, str]:
     return str(enc), str(dec), str(tok)
 
 
+def normalize_hotword_terms(raw: object) -> list[str]:
+    """Normalize dictionary terms for sherpa hotword / stream option strings."""
+    if raw is None:
+        return []
+    if isinstance(raw, str):
+        items = [p.strip() for p in raw.replace("\n", ",").split(",")]
+    elif isinstance(raw, (list, tuple)):
+        items = [str(p).strip() for p in raw]
+    else:
+        return []
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in items:
+        # sherpa treats "word :score" specially; drop colon-bearing junk.
+        if not item or ":" in item:
+            continue
+        key = item.casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(item)
+        if len(out) >= 32:
+            break
+    return out
+
+
+def hotwords_slash(terms: list[str]) -> str | None:
+    """Transducer create_stream format: phrase tokens space-separated, phrases with /."""
+    cleaned = normalize_hotword_terms(terms)
+    if not cleaned:
+        return None
+    return "/".join(cleaned)
+
+
+def hotwords_comma(terms: list[str]) -> str | None:
+    """Comma-separated hotwords (FunASR/Cohere-style stream options)."""
+    cleaned = normalize_hotword_terms(terms)
+    if not cleaned:
+        return None
+    return ",".join(cleaned)
+
+
 def offline_stream_text(stream: object) -> str:
     """Read transcript text from a sherpa-onnx OfflineStream after decode_stream.
 

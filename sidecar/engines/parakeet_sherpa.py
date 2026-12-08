@@ -1,12 +1,14 @@
 """Offline Parakeet inference via sherpa-onnx (CPU or CUDA)."""
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 import numpy as np
 
 from .sherpa_common import (
     ensure_sherpa_tarball,
+    hotwords_slash,
     normalize_parakeet_model_id,
     offline_stream_text,
     onnx_provider,
@@ -15,6 +17,9 @@ from .sherpa_common import (
 
 _RECOGNIZER: Any = None
 _MODEL_ID = ""
+_HOTWORDS: str | None = None
+_MODEL_ROOT: Path | None = None
+_DEVICE = "cpu"
 
 
 def available() -> bool:
@@ -26,15 +31,35 @@ def available() -> bool:
         return False
 
 
-def load(model_id: str, device: str, model_dir: str | None) -> None:
-    global _RECOGNIZER, _MODEL_ID
+def set_hotwords(terms: object) -> None:
+    """Apply dictionary terms as transducer hotwords when the model supports them."""
+    global _HOTWORDS, _RECOGNIZER
+    nxt = hotwords_slash(terms)
+    if nxt == _HOTWORDS:
+        return
+    _HOTWORDS = nxt
+    # Rebuild recognizer so decoding_method / hotwords_file stay in sync.
+    if _RECOGNIZER is not None and _MODEL_ROOT is not None and _MODEL_ID:
+        _build_recognizer(_MODEL_ROOT, _DEVICE)
+
+
+def _bpe_vocab_path(model_root: Path) -> str:
+    for name in ("bpe.vocab", "tokens.vocab"):
+        p = model_root / name
+        if p.is_file():
+            return str(p)
+    return ""
+
+
+def _build_recognizer(model_root: Path, device: str) -> None:
+    global _RECOGNIZER
     import sherpa_onnx
 
-    mid = normalize_parakeet_model_id(model_id)
-    root = ensure_sherpa_tarball(mid, model_dir)
-    enc, dec, join, tok = transducer_paths(root)
+    enc, dec, join, tok = transducer_paths(model_root)
     provider = onnx_provider(device)
-    _RECOGNIZER = sherpa_onnx.OfflineRecognizer.from_transducer(
+    bpe = _bpe_vocab_path(model_root)
+    use_hotwords = bool(_HOTWORDS and bpe)
+    kwargs: dict[str, Any] = dict(
         tokens=tok,
         encoder=enc,
         decoder=dec,
@@ -42,16 +67,33 @@ def load(model_id: str, device: str, model_dir: str | None) -> None:
         num_threads=2,
         sample_rate=16000,
         feature_dim=80,
-        decoding_method="greedy_search",
+        decoding_method="modified_beam_search" if use_hotwords else "greedy_search",
         provider=provider,
     )
+    if use_hotwords:
+        kwargs["modeling_unit"] = "bpe"
+        kwargs["bpe_vocab"] = bpe
+        kwargs["hotwords_score"] = 1.5
+    _RECOGNIZER = sherpa_onnx.OfflineRecognizer.from_transducer(**kwargs)
+
+
+def load(model_id: str, device: str, model_dir: str | None) -> None:
+    global _RECOGNIZER, _MODEL_ID, _MODEL_ROOT, _DEVICE
+    mid = normalize_parakeet_model_id(model_id)
+    root = ensure_sherpa_tarball(mid, model_dir)
+    _MODEL_ROOT = root
     _MODEL_ID = mid
+    _DEVICE = device
+    _build_recognizer(root, device)
 
 
 def unload() -> None:
-    global _RECOGNIZER, _MODEL_ID
+    global _RECOGNIZER, _MODEL_ID, _HOTWORDS, _MODEL_ROOT, _DEVICE
     _RECOGNIZER = None
     _MODEL_ID = ""
+    _HOTWORDS = None
+    _MODEL_ROOT = None
+    _DEVICE = "cpu"
 
 
 def is_loaded() -> bool:
@@ -62,11 +104,20 @@ def model_id() -> str:
     return _MODEL_ID
 
 
+def _create_stream() -> Any:
+    if _HOTWORDS and _bpe_vocab_path(_MODEL_ROOT or Path()):
+        try:
+            return _RECOGNIZER.create_stream(hotwords=_HOTWORDS)
+        except Exception:
+            pass
+    return _RECOGNIZER.create_stream()
+
+
 def transcribe_pcm_i16(pcm: bytes, sample_rate: int) -> tuple[str, float]:
     if _RECOGNIZER is None:
         return "", 0.0
     samples = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0
-    stream = _RECOGNIZER.create_stream()
+    stream = _create_stream()
     stream.accept_waveform(sample_rate, samples)
     _RECOGNIZER.decode_stream(stream)
     text = offline_stream_text(stream)
@@ -76,7 +127,6 @@ def transcribe_pcm_i16(pcm: bytes, sample_rate: int) -> tuple[str, float]:
 
 def _read_audio_f32(path: str) -> tuple[Any, int]:
     import av
-    import numpy as np
 
     container = av.open(path)
     stream = container.streams.audio[0]
@@ -96,7 +146,7 @@ def transcribe_file(path: str) -> str:
     if _RECOGNIZER is None:
         raise RuntimeError("Parakeet model not loaded")
     samples, sr = _read_audio_f32(path)
-    stream = _RECOGNIZER.create_stream()
+    stream = _create_stream()
     stream.accept_waveform(sr, samples)
     _RECOGNIZER.decode_stream(stream)
     return offline_stream_text(stream)

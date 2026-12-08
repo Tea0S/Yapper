@@ -641,14 +641,25 @@ pub fn apply_dictionary(
         if term.is_empty() {
             continue;
         }
+        // Recognition-hint entries often leave replacement empty. Prefer the term's
+        // spelling/casing instead of deleting the match (empty replace_all).
+        let preferred = if replacement.trim().is_empty() {
+            term.as_str()
+        } else {
+            replacement.as_str()
+        };
         match scope.as_str() {
             "phrase" => {
-                out = out.replace(term, replacement);
+                // Case-insensitive phrase replace → preferred form.
+                let pat = format!("(?i){}", regex::escape(term));
+                if let Ok(re) = Regex::new(&pat) {
+                    out = re.replace_all(&out, preferred).into_owned();
+                }
             }
             _ => {
                 let pat = format!(r"(?i)\b{}\b", regex::escape(term));
                 if let Ok(re) = Regex::new(&pat) {
-                    out = re.replace_all(&out, replacement.as_str()).into_owned();
+                    out = re.replace_all(&out, preferred).into_owned();
                 }
             }
         }
@@ -740,6 +751,18 @@ mod tests {
         let e = vec![("cat".to_string(), "dog".to_string(), "word".to_string(), 0)];
         assert_eq!(apply_dictionary("The cat sat.", &e), "The dog sat.");
         assert_eq!(apply_dictionary("The catfish.", &e), "The catfish.");
+    }
+
+    #[test]
+    fn dictionary_hint_only_prefers_term_casing() {
+        let e = vec![(
+            "Yapper".to_string(),
+            String::new(),
+            "word".to_string(),
+            10,
+        )];
+        assert_eq!(apply_dictionary("try yapper next", &e), "try Yapper next");
+        assert_eq!(apply_dictionary("Yapper already", &e), "Yapper already");
     }
 
     #[test]

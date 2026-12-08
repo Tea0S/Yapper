@@ -49,6 +49,9 @@ pub enum SidecarIn {
         lazy_load: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         whisper: Option<WhisperDecodeOptions>,
+        /// Dictionary recognition hints for engines that support biasing (and Cohere best-effort).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        keyterms: Vec<String>,
     },
     Chunk {
         seq: u64,
