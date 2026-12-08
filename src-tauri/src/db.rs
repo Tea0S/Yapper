@@ -86,6 +86,8 @@ fn seed_defaults(conn: &Connection) -> rusqlite::Result<()> {
     for (k, v) in [
         ("whisper_device", "auto"),
         ("parakeet_model", "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8"),
+        ("cohere_model", "sherpa-onnx-cohere-transcribe-14-lang-int8-2026-04-01"),
+        ("cohere_language", "en"),
         ("input_device_name", ""),
         ("lazy_load_whisper", "false"),
         ("model_idle_unload_mins", "0"),

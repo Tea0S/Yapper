@@ -36,15 +36,18 @@ pip install -r sidecar/requirements-macos.txt
 
 Release installers that include **no separate Python install** use `src-tauri/resources/python-runtime/` (gitignored): on Windows run `npm run pack:release`; on macOS (Apple Silicon) run `npm run bundle:python:mac` then `npm run tauri build` (see **macOS app (packaged)** below).
 
-### Parakeet (optional)
+### Parakeet and Cohere (optional)
 
-The **Parakeet** engine uses [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) INT8 ONNX models bundled via `sidecar/requirements.txt`. It runs on **CPU or GPU** (CUDA via ONNX Runtime when available) and includes punctuation/capitalization out of the box. Models download automatically on first use from the [sherpa-onnx asr-models release](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models).
+The **Parakeet** and **Cohere Transcribe** engines use [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) INT8 ONNX models via `sidecar/requirements.txt` (`sherpa-onnx>=2.0.3`). They run on **CPU or GPU** (CUDA via ONNX Runtime when available). Models download automatically on first use from the [sherpa-onnx asr-models release](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models).
+
+- **Parakeet** — fast local dictation (v3 default; optional **Ultra** same footprint / better accuracy, **Redux** smaller for CPU).
+- **Cohere Transcribe** — ~2B INT8 accuracy tier (~2.5 GB on disk, 14 languages). Set the spoken language in Settings; this pack does not auto-detect.
 
 **Background dictation** processes completed phrases while you speak and finishes the remaining audio on release. Settings includes speed/readiness presets and adaptive microphone detection; Home includes recent recordings, retry, corrections and a device benchmark. See [1.3 dictation improvements and validation](DICTATION-1.3.md).
 
-**Live dictation** (Settings → Experimental) streams a HUD preview via **Moonshine v2** or **Sherpa Parakeet Unified streaming** when background processing is disabled; the pasted transcript on release still comes from the batch Whisper/Parakeet engine.
+**Live dictation** (Settings → Experimental) streams a HUD preview via **Moonshine Voice** (`moonshine-voice>=0.1.6`) or **Sherpa Parakeet Unified streaming** when background processing is disabled; the pasted transcript on release still comes from the batch Whisper/Parakeet/Cohere engine. Dictionary terms can bias Moonshine live preview via keyterms.
 
-The in-app **Install GPU libraries for Whisper** action only adds libraries for faster-whisper (CTranslate2); Parakeet ONNX uses ONNX Runtime from the `sherpa-onnx` wheel.
+The in-app **Install GPU libraries for Whisper** action only adds libraries for faster-whisper (CTranslate2); Parakeet/Cohere ONNX use ONNX Runtime from the `sherpa-onnx` wheel.
 
 ### `program not found` / `cargo metadata` failed
 
@@ -98,7 +101,7 @@ python yapper-node/main.py --host 0.0.0.0 --port 8765 --token %YAPPER_TOKEN%
 
 In **Settings**, choose *Remote Yapper Node*, set the WebSocket URL and token. Prefer Tailscale/WireGuard; do not expose the node to the public internet without TLS and stronger auth.
 
-If you use **Parakeet** against a remote node, that machine needs the same `sherpa-onnx` sidecar dependencies (`pip install -r sidecar/requirements.txt`).
+If you use **Parakeet** or **Cohere Transcribe** against a remote node, that machine needs the same `sherpa-onnx` sidecar dependencies (`pip install -r sidecar/requirements.txt`).
 
 Protocol: [docs/protocol.md](docs/protocol.md).
 

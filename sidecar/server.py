@@ -36,9 +36,9 @@ USE_MLX = False
 CONFIG: dict[str, Any] = {}
 
 try:
-    from engines import moonshine_stream, parakeet_sherpa, punct_restore, sherpa_stream
+    from engines import cohere_sherpa, moonshine_stream, parakeet_sherpa, punct_restore, sherpa_stream
 except ImportError:
-    from .engines import moonshine_stream, parakeet_sherpa, punct_restore, sherpa_stream
+    from .engines import cohere_sherpa, moonshine_stream, parakeet_sherpa, punct_restore, sherpa_stream
 
 
 def _verbose() -> bool:
@@ -105,6 +105,8 @@ def list_engines() -> list[str]:
     engines = ["whisper"]
     if parakeet_sherpa.available():
         engines.append("parakeet")
+    if cohere_sherpa.available():
+        engines.append("cohere")
     return engines
 
 
@@ -391,6 +393,10 @@ def store_config(
     CONFIG["engine"] = engine
     CONFIG["mock"] = mock
     CONFIG["whisper"] = dict(whisper) if isinstance(whisper, dict) else {}
+    lang = ""
+    if isinstance(whisper, dict):
+        lang = str(whisper.get("language") or "").strip()
+    CONFIG["language"] = lang or "en"
 
 
 def load_parakeet_for_config(model: str, device: str, model_dir: Optional[str]) -> None:
@@ -402,12 +408,24 @@ def load_parakeet_for_config(model: str, device: str, model_dir: Optional[str]) 
     MODEL_NAME = parakeet_sherpa.model_id()
 
 
+def load_cohere_for_config(model: str, device: str, model_dir: Optional[str]) -> None:
+    global MODEL, MODEL_NAME, USE_MLX
+    USE_MLX = False
+    report_progress("loading", "Preparing Cohere Transcribe recognition model...")
+    lang = str(CONFIG.get("language") or "en").strip() or "en"
+    cohere_sherpa.load(model, device, model_dir, language=lang)
+    MODEL = object()
+    MODEL_NAME = cohere_sherpa.model_id()
+
+
 def load_engine_for_config(
     model: str, device: str, compute_type: str, model_dir: Optional[str]
 ) -> None:
     engine = (CONFIG.get("engine") or "whisper").lower()
     if engine == "parakeet":
         load_parakeet_for_config(model, device, model_dir)
+    elif engine == "cohere":
+        load_cohere_for_config(model, device, model_dir)
     else:
         load_whisper_for_config(model, device, compute_type, model_dir)
 
@@ -712,6 +730,8 @@ def transcribe_pcm_i16(pcm: bytes, sample_rate: int) -> tuple[str, float]:
     engine = (CONFIG.get("engine") or "whisper").lower()
     if engine == "parakeet":
         return parakeet_sherpa.transcribe_pcm_i16(pcm, sample_rate)
+    if engine == "cohere":
+        return cohere_sherpa.transcribe_pcm_i16(pcm, sample_rate)
 
     if USE_MLX:
         audio = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0
@@ -797,12 +817,20 @@ def handle_init(msg: dict) -> None:
     )
     sys.stderr.flush()
 
-    if engine == "parakeet":
-        if not parakeet_sherpa.available():
+    if engine in ("parakeet", "cohere"):
+        label = "Parakeet" if engine == "parakeet" else "Cohere Transcribe"
+        loader = load_parakeet_for_config if engine == "parakeet" else load_cohere_for_config
+        backend_ok = (
+            parakeet_sherpa.available() if engine == "parakeet" else cohere_sherpa.available()
+        )
+        if not backend_ok:
             emit(
                 {
                     "type": "error",
-                    "message": "Parakeet requires sherpa-onnx. Reinstall the bundled Python runtime or run: pip install sherpa-onnx",
+                    "message": (
+                        f"{label} requires sherpa-onnx 2.0+. "
+                        "Reinstall the bundled Python runtime or run: pip install -U 'sherpa-onnx>=2.0.3'"
+                    ),
                 }
             )
             emit(
@@ -829,6 +857,7 @@ def handle_init(msg: dict) -> None:
         if lazy_load:
             unload_whisper()
             parakeet_sherpa.unload()
+            cohere_sherpa.unload()
             MODEL = None
             report_progress("standby", "Model resting; it will load when you start recording")
             emit({"type": "model_state", "loaded": False})
@@ -842,9 +871,9 @@ def handle_init(msg: dict) -> None:
             )
             return
         try:
-            load_parakeet_for_config(model, dev, model_dir)
+            loader(model, dev, model_dir)
         except Exception as e:
-            emit({"type": "error", "message": f"Parakeet load failed: {e}"})
+            emit({"type": "error", "message": f"{label} load failed: {e}"})
             return
         DEVICE = dev
         warm_model()
@@ -925,8 +954,11 @@ def warm_model() -> None:
         return
     try:
         import numpy as np
-        if (CONFIG.get("engine") or "whisper").lower() == "parakeet":
+        eng = (CONFIG.get("engine") or "whisper").lower()
+        if eng == "parakeet":
             parakeet_sherpa.transcribe_pcm_i16(bytes(32000), 16000)
+        elif eng == "cohere":
+            cohere_sherpa.transcribe_pcm_i16(bytes(32000), 16000)
         elif USE_MLX:
             _call_mlx_transcribe(np.zeros(16000, dtype=np.float32), for_file=False, duration_s=1.0)
         elif MODEL is not None:
@@ -963,6 +995,8 @@ def handle_ensure_model() -> None:
     MODEL_NAME = CONFIG["model"]
     if engine == "parakeet":
         MODEL_NAME = parakeet_sherpa.model_id()
+    elif engine == "cohere":
+        MODEL_NAME = cohere_sherpa.model_id()
     report_progress("ready", "Ready to dictate")
     emit({"type": "model_state", "loaded": True})
 
@@ -970,6 +1004,7 @@ def handle_ensure_model() -> None:
 def handle_unload_model() -> None:
     unload_whisper()
     parakeet_sherpa.unload()
+    cohere_sherpa.unload()
     punct_restore.unload()
     report_progress("standby", "Model resting; it will load when you start recording")
     emit({"type": "model_state", "loaded": False})
@@ -981,6 +1016,7 @@ def handle_start_stream(msg: dict) -> None:
     model = msg.get("model") or ""
     model_dir = CONFIG.get("model_dir")
     device = CONFIG.get("device") or "cpu"
+    keyterms = msg.get("keyterms")
     try:
         if engine == "sherpa":
             if not sherpa_stream.available():
@@ -989,7 +1025,7 @@ def handle_start_stream(msg: dict) -> None:
         elif engine == "moonshine":
             if not moonshine_stream.available():
                 raise RuntimeError("moonshine-voice is not installed")
-            moonshine_stream.start_session(session_id, model, model_dir)
+            moonshine_stream.start_session(session_id, model, model_dir, keyterms=keyterms)
         else:
             raise RuntimeError(f"Unknown streaming engine: {engine}")
         emit({"type": "stream_started", "session_id": session_id})
@@ -1179,6 +1215,8 @@ def handle_file(msg: dict) -> None:
         engine = (CONFIG.get("engine") or "whisper").lower()
         if engine == "parakeet":
             text = parakeet_sherpa.transcribe_file(str(p))
+        elif engine == "cohere":
+            text = cohere_sherpa.transcribe_file(str(p))
         elif USE_MLX:
             def mlx_work() -> str:
                 result = _call_mlx_transcribe(str(p), for_file=True)

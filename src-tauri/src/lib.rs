@@ -43,6 +43,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 fn whisper_decode_options_from_db(conn: &rusqlite::Connection) -> WhisperDecodeOptions {
+    let engine = get_setting(conn, "engine")
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| "whisper".into());
+    // Cohere requires an explicit language; reuse the whisper language field on the wire.
     let s = |k: &str, def: &str| {
         get_setting(conn, k)
             .ok()
@@ -90,31 +95,62 @@ fn whisper_decode_options_from_db(conn: &rusqlite::Connection) -> WhisperDecodeO
             .clamp(0.0, 3.0),
         condition_on_previous_text: truthy("whisper_condition_on_previous_text", false),
         initial_prompt: dictionary_prompt(conn, &s("whisper_initial_prompt", "")),
-        language: s("whisper_language", ""),
+        language: if engine == "cohere" {
+            let lang = s("cohere_language", "en");
+            if lang.trim().is_empty() {
+                "en".into()
+            } else {
+                lang
+            }
+        } else {
+            s("whisper_language", "")
+        },
         vad_filter_pcm: truthy("whisper_vad_filter_pcm", false),
         vad_filter_file: truthy("whisper_vad_filter_file", true),
     }
 }
 
-fn dictionary_prompt(conn: &rusqlite::Connection, user_prompt: &str) -> String {
-    if get_setting(conn, "dictionary_recognition_hints").ok().flatten().as_deref() == Some("false") {
-        return user_prompt.to_string();
+fn dictionary_keyterms(conn: &rusqlite::Connection) -> Vec<String> {
+    if get_setting(conn, "dictionary_recognition_hints")
+        .ok()
+        .flatten()
+        .as_deref()
+        == Some("false")
+    {
+        return Vec::new();
     }
     let mut entries = list_dictionary(conn).unwrap_or_default();
     entries.sort_by(|a, b| b.priority.cmp(&a.priority));
     let mut terms = Vec::new();
     let mut remaining = 400usize;
     for entry in entries {
-        let term = if entry.replacement.trim().is_empty() { entry.term.trim() } else { entry.replacement.trim() };
+        let term = if entry.replacement.trim().is_empty() {
+            entry.term.trim()
+        } else {
+            entry.replacement.trim()
+        };
         let term = term.replace(['\n', '\r'], " ");
         let n = term.chars().count();
-        if n == 0 || n > remaining || terms.contains(&term) { continue; }
+        if n == 0 || n > remaining || terms.contains(&term) {
+            continue;
+        }
         remaining = remaining.saturating_sub(n + 2);
         terms.push(term);
-        if terms.len() >= 32 { break; }
+        if terms.len() >= 32 {
+            break;
+        }
     }
-    if terms.is_empty() { return user_prompt.to_string(); }
-    format!("{}\nVocabulary: {}.", user_prompt.trim(), terms.join(", ")).trim().to_string()
+    terms
+}
+
+fn dictionary_prompt(conn: &rusqlite::Connection, user_prompt: &str) -> String {
+    let terms = dictionary_keyterms(conn);
+    if terms.is_empty() {
+        return user_prompt.to_string();
+    }
+    format!("{}\nVocabulary: {}.", user_prompt.trim(), terms.join(", "))
+        .trim()
+        .to_string()
 }
 
 fn inference_model_for_init(conn: &rusqlite::Connection) -> rusqlite::Result<String> {
@@ -122,6 +158,10 @@ fn inference_model_for_init(conn: &rusqlite::Connection) -> rusqlite::Result<Str
     if engine == "parakeet" {
         Ok(get_setting(conn, "parakeet_model")?
             .unwrap_or_else(|| "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8".into()))
+    } else if engine == "cohere" {
+        Ok(get_setting(conn, "cohere_model")?.unwrap_or_else(|| {
+            "sherpa-onnx-cohere-transcribe-14-lang-int8-2026-04-01".into()
+        }))
     } else {
         Ok(get_setting(conn, "whisper_model")?.unwrap_or_else(|| "base".into()))
     }
@@ -321,6 +361,7 @@ async fn live_streaming_loop(app: tauri::AppHandle) {
     }
     let engine = live_streaming_engine(&conn);
     let model = live_streaming_model(&conn);
+    let keyterms = dictionary_keyterms(&conn);
     let session_id = state.live_stream_session_id.load(Ordering::SeqCst);
     if session_id == 0 {
         return;
@@ -333,6 +374,7 @@ async fn live_streaming_loop(app: tauri::AppHandle) {
             session_id,
             engine: engine.clone(),
             model: model.clone(),
+            keyterms,
         },
     )
     .await

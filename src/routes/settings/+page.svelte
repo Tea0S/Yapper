@@ -21,6 +21,13 @@
     parakeetDiskMb,
   } from "$lib/parakeetModelInfo";
   import {
+    COHERE_LANGUAGE_OPTIONS,
+    COHERE_MODEL_OPTIONS,
+    DEFAULT_COHERE_LANGUAGE,
+    DEFAULT_COHERE_MODEL,
+    cohereDiskMb,
+  } from "$lib/cohereModelInfo";
+  import {
     DEFAULT_LIVE_STREAMING_ENGINE,
     DEFAULT_LIVE_STREAMING_MODEL,
     LIVE_STREAMING_ENGINES,
@@ -69,6 +76,8 @@
   let engine = $state("whisper");
   let whisperModel = $state("base");
   let parakeetModel = $state(DEFAULT_PARAKEET_MODEL);
+  let cohereModel = $state(DEFAULT_COHERE_MODEL);
+  let cohereLanguage = $state(DEFAULT_COHERE_LANGUAGE);
   let computeType = $state("int8");
   let tonePreset = $state("standard");
   let grammarRestore = $state("auto");
@@ -334,6 +343,18 @@
       parakeetModel = PARAKEET_MODEL_OPTIONS.some((o) => o.id === pk)
         ? pk
         : DEFAULT_PARAKEET_MODEL;
+      const ck =
+        (await invoke<string | null>("get_setting_cmd", { key: "cohere_model" })) ??
+        DEFAULT_COHERE_MODEL;
+      cohereModel = COHERE_MODEL_OPTIONS.some((o) => o.id === ck)
+        ? ck
+        : DEFAULT_COHERE_MODEL;
+      const clang =
+        (await invoke<string | null>("get_setting_cmd", { key: "cohere_language" })) ??
+        DEFAULT_COHERE_LANGUAGE;
+      cohereLanguage = COHERE_LANGUAGE_OPTIONS.some((o) => o.id === clang)
+        ? clang
+        : DEFAULT_COHERE_LANGUAGE;
     }
     computeType =
       (await invoke<string | null>("get_setting_cmd", { key: "compute_type" })) ??
@@ -687,6 +708,8 @@
     await invoke("set_setting_cmd", { key: "engine", value: engine });
     await invoke("set_setting_cmd", { key: "whisper_model", value: whisperModel });
     await invoke("set_setting_cmd", { key: "parakeet_model", value: parakeetModel });
+    await invoke("set_setting_cmd", { key: "cohere_model", value: cohereModel });
+    await invoke("set_setting_cmd", { key: "cohere_language", value: cohereLanguage });
     await invoke("set_setting_cmd", { key: "compute_type", value: computeType });
     await invoke("set_setting_cmd", { key: "tone_preset", value: tonePreset });
     await invoke("set_setting_cmd", { key: "grammar_restore", value: grammarRestore });
@@ -1130,21 +1153,25 @@
     {/if}
       <label class="check"><input type="checkbox" bind:checked={backgroundDictation} disabled={liveDictationExperimental} />Process completed phrases while I speak</label>
       <p class="field-hint">Process phrases during pauses to reduce the wait after recording. Live preview takes priority when enabled.</p>
-      <label class="check"><input type="checkbox" bind:checked={dictionaryHints} />Help Whisper recognize my dictionary words</label>
-      <p class="field-hint">Helps recognize words in your dictionary. Restart the engine after adding words.</p>
+      <label class="check"><input type="checkbox" bind:checked={dictionaryHints} />Help recognition use my dictionary words</label>
+      <p class="field-hint">Biases Whisper and Moonshine live preview toward dictionary terms. Restart the engine after adding words.</p>
     <div class="field">
       <label for="eng">Speech engine</label>
       <select id="eng" bind:value={engine}>
         <option value="whisper">Whisper (recommended)</option>
         {#if !appIsMac}
           <option value="parakeet">Parakeet (ONNX — CPU or GPU)</option>
+          <option value="cohere">Cohere Transcribe (ONNX — high accuracy)</option>
         {:else}
           <option value="parakeet">Parakeet (ONNX — CPU)</option>
+          <option value="cohere">Cohere Transcribe (ONNX — high accuracy)</option>
         {/if}
       </select>
     </div>
     {#if engine === "parakeet"}
-      <p class="note">Includes punctuation and works on CPU or NVIDIA GPU.</p>
+      <p class="note">Includes punctuation and works on CPU or NVIDIA GPU. Ultra matches v3 size with better accuracy; Redux is smaller for CPU.</p>
+    {:else if engine === "cohere"}
+      <p class="note">About 2.5 GB on disk. Stronger English accuracy than Whisper large-v3 on public benches; set the spoken language below.</p>
     {/if}
     <div class="field">
       {#if engine === "whisper"}
@@ -1157,6 +1184,22 @@
           {/each}
         </select>
         <p class="field-hint">First use downloads the model. Its size affects download time and memory use.</p>
+      {:else if engine === "cohere"}
+        <label for="wm-co">Model</label>
+        <select id="wm-co" bind:value={cohereModel}>
+          {#each COHERE_MODEL_OPTIONS as m}
+            <option value={m.id}>
+              {m.line} — {formatStorageMb(cohereDiskMb(m.id))} on disk
+            </option>
+          {/each}
+        </select>
+        <label for="co-lang">Spoken language</label>
+        <select id="co-lang" bind:value={cohereLanguage}>
+          {#each COHERE_LANGUAGE_OPTIONS as m}
+            <option value={m.id}>{m.line}</option>
+          {/each}
+        </select>
+        <p class="field-hint">Cohere needs the language set in advance (no auto-detect on this pack).</p>
       {:else}
         <label for="wm-pk">Model</label>
         <select id="wm-pk" bind:value={parakeetModel}>
@@ -1166,7 +1209,7 @@
             </option>
           {/each}
         </select>
-        <p class="field-hint">First use downloads about 670 MB. Works on CPU or GPU.</p>
+        <p class="field-hint">First use downloads {formatStorageMb(parakeetDiskMb(parakeetModel))}. Works on CPU or GPU.</p>
       {/if}
     </div>
     {#if engine === "whisper"}

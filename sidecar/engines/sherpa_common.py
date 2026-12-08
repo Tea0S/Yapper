@@ -21,10 +21,17 @@ LEGACY_PARAKEET_IDS: dict[str, str] = {
     "nvidia/parakeet-tdt-0.6b-v2": "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8",
 }
 
+DEFAULT_COHERE_MODEL = "sherpa-onnx-cohere-transcribe-14-lang-int8-2026-04-01"
+
 
 def normalize_parakeet_model_id(model_id: str) -> str:
     m = (model_id or "").strip()
     return LEGACY_PARAKEET_IDS.get(m, m)
+
+
+def normalize_cohere_model_id(model_id: str) -> str:
+    m = (model_id or "").strip()
+    return m or DEFAULT_COHERE_MODEL
 
 
 def onnx_provider(device: str) -> str:
@@ -116,3 +123,18 @@ def transducer_paths(model_root: Path) -> tuple[str, str, str, str]:
         if not p.is_file():
             raise RuntimeError(f"Missing sherpa model file: {p}")
     return str(enc), str(dec), str(join), str(tok)
+
+
+def cohere_paths(model_root: Path) -> tuple[str, str, str]:
+    """Encoder/decoder/tokens for Cohere Transcribe (no joiner; encoder may use external data)."""
+    enc = model_root / "encoder.int8.onnx"
+    if not enc.is_file():
+        enc = model_root / "encoder.onnx"
+    dec = model_root / "decoder.int8.onnx"
+    if not dec.is_file():
+        dec = model_root / "decoder.onnx"
+    tok = model_root / "tokens.txt"
+    for p in (enc, dec, tok):
+        if not p.is_file():
+            raise RuntimeError(f"Missing sherpa Cohere model file: {p}")
+    return str(enc), str(dec), str(tok)
