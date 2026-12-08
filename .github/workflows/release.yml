@@ -15,6 +15,13 @@
 # Workflow: bump version in package.json / Cargo.toml / tauri.conf.json, merge to main.
 # CI creates tag v{version} and publishes the release (with latest.json for the auto-updater).
 # Subsequent main commits skip until the next bump. Manual tag pushes (v*) still work for rebuilds.
+#
+# Speed notes (measured on v1.3.13 ~19m wall):
+# - Build jobs upload installers straight to the draft GitHub Release (avoids shuffling
+#   ~1.2 GB of already-compressed artifacts through Actions storage).
+# - Actions artifacts carry only tiny platforms.partial.json files for latest.json merge.
+# - Python runtimes are cached; Windows skips a duplicate frontend build and MSI
+#   (updater + default install path use NSIS).
 
 name: Release
 
@@ -37,6 +44,12 @@ concurrency:
   group: release-${{ github.workflow }}-${{ github.ref }}
   # Do not cancel an in-flight multi-platform release when a follow-up push lands.
   cancel-in-progress: false
+
+env:
+  # Faster links; release profile stays optimized without full LTO.
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: "-C debuginfo=0"
 
 jobs:
   resolve-tag:
@@ -85,6 +98,24 @@ jobs:
             echo "should_release=true" >> "$GITHUB_OUTPUT"
           fi
 
+      # Create a draft release early so platform jobs can upload installers directly
+      # (avoids shuffling ~1.2 GB of already-compressed artifacts through Actions storage).
+      # Force rebuilds leave an existing published release alone — jobs just replace assets.
+      - name: Ensure GitHub Release exists
+        if: steps.out.outputs.should_release == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.out.outputs.tag }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release ${TAG} already exists — platform jobs will refresh assets."
+          else
+            gh release create "$TAG" --target "$SHA" --title "$TAG" --generate-notes --draft
+            echo "Opened draft release ${TAG}"
+          fi
+
   build-windows:
     needs: resolve-tag
     if: needs.resolve-tag.outputs.should_release == 'true'
@@ -115,6 +146,8 @@ jobs:
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          shared-key: release-windows
+          cache-all-crates: true
 
       - uses: actions/setup-node@v4
         with:
@@ -123,13 +156,23 @@ jobs:
 
       - run: npm ci
 
+      - name: Cache Windows Python runtime
+        id: cache-py-win
+        uses: actions/cache@v4
+        with:
+          path: src-tauri/resources/python-runtime
+          key: py-runtime-win-${{ hashFiles('scripts/bundle-windows-python-runtime.ps1', 'scripts/python-runtime-requirements.txt', 'sidecar/requirements.txt', 'yapper-node/requirements.txt') }}
+
       - name: Bundle Windows Python runtime
+        if: steps.cache-py-win.outputs.cache-hit != 'true'
         run: npm run bundle:python
 
+      # Frontend once here; release merge clears beforeBuildCommand to avoid a second Vite build.
       - run: npm run build
 
-      - name: Tauri build (updater artifacts)
-        run: npx tauri build -c src-tauri/tauri.updater-release.conf.json
+      - name: Tauri build (updater artifacts, NSIS only)
+        # MSI roughly doubles Windows packaging time; the updater default is NSIS.
+        run: npx tauri build -c src-tauri/tauri.updater-release.conf.json --bundles nsis
 
       - name: Write platforms partial (Windows)
         run: node scripts/updater-manifest.mjs partial-windows release
@@ -139,14 +182,28 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force upload | Out-Null
           Copy-Item -Path "src-tauri/target/release/bundle/nsis/*" -Destination upload/ -Force -ErrorAction SilentlyContinue
-          Copy-Item -Path "src-tauri/target/release/bundle/msi/*" -Destination upload/ -Force -ErrorAction SilentlyContinue
-          Copy-Item platforms.partial.json upload/
+          if (-not (Get-ChildItem upload -File -ErrorAction SilentlyContinue)) {
+            throw "No NSIS installers found to upload"
+          }
+          Get-ChildItem upload | Format-Table Name, Length
 
+      - name: Upload Windows installers to release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.resolve-tag.outputs.tag }}
+          files: upload/*
+          fail_on_unmatched_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # Tiny manifest only — installers already live on the draft release.
       - uses: actions/upload-artifact@v4
         with:
-          name: windows-assets
-          path: upload/
+          name: windows-manifest
+          path: platforms.partial.json
           if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
 
   build-macos:
     needs: resolve-tag
@@ -211,6 +268,8 @@ jobs:
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          shared-key: release-macos
+          cache-all-crates: true
 
       - uses: actions/setup-node@v4
         with:
@@ -219,8 +278,22 @@ jobs:
 
       - run: npm ci
 
-      - name: Pack release (Python + Tauri bundle)
-        run: bash scripts/pack-with-updater-signing.sh --release
+      - name: Cache macOS Python runtime
+        id: cache-py-mac
+        uses: actions/cache@v4
+        with:
+          path: src-tauri/resources/python-runtime
+          key: py-runtime-mac-${{ hashFiles('scripts/bundle-macos-python-runtime.sh', 'scripts/python-runtime-requirements-macos.txt', 'sidecar/requirements.txt', 'sidecar/requirements-macos.txt', 'yapper-node/requirements.txt') }}
+
+      - name: Bundle macOS Python runtime
+        if: steps.cache-py-mac.outputs.cache-hit != 'true'
+        run: npm run bundle:python:mac
+
+      - run: npm run build
+
+      - name: Tauri build (updater artifacts)
+        # Pack script only loads the signing key + merge config; Python/frontend already done.
+        run: bash scripts/pack-with-updater-signing.sh
 
       - name: Write platforms partial (Darwin)
         run: node scripts/updater-manifest.mjs partial-darwin release
@@ -230,6 +303,7 @@ jobs:
           mkdir -p upload
           shopt -s nullglob
           # Updater + installers only — skip build helpers like bundle_dmg.sh / icon.icns.
+          # Keep platforms.partial.json out of this folder (it goes to the tiny Actions artifact).
           for d in src-tauri/target/release/bundle/dmg src-tauri/target/release/bundle/macos; do
             if [ -d "$d" ]; then
               for f in "$d"/*; do
@@ -241,13 +315,26 @@ jobs:
               done
             fi
           done
-          cp platforms.partial.json upload/
+          ls -la upload
+          test -n "$(ls -A upload)"
+
+      - name: Upload macOS installers to release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.resolve-tag.outputs.tag }}
+          # .dmg.sig is only present when Apple signing is configured.
+          files: upload/*
+          fail_on_unmatched_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - uses: actions/upload-artifact@v4
         with:
-          name: macos-assets
-          path: upload/
+          name: macos-manifest
+          path: platforms.partial.json
           if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
 
   publish:
     needs: [resolve-tag, build-windows, build-macos]
@@ -262,12 +349,12 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
-          name: windows-assets
+          name: windows-manifest
           path: assets/windows
 
       - uses: actions/download-artifact@v4
         with:
-          name: macos-assets
+          name: macos-manifest
           path: assets/macos
 
       - name: Merge latest.json
@@ -298,27 +385,16 @@ jobs:
             console.log("Pinned updater URLs to", tag);
           '
 
-      - name: Stage release binaries
-        run: |
-          shopt -s nullglob
-          for f in assets/windows/*; do
-            [[ "$(basename "$f")" == platforms.partial.json ]] && continue
-            cp "$f" release-out/
-          done
-          for f in assets/macos/*; do
-            [[ "$(basename "$f")" == platforms.partial.json ]] && continue
-            cp "$f" release-out/
-          done
-
-      - uses: softprops/action-gh-release@v2
+      - name: Publish latest.json and undraft release
+        uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.resolve-tag.outputs.tag }}
           target_commitish: ${{ github.sha }}
           name: ${{ needs.resolve-tag.outputs.tag }}
-          generate_release_notes: true
-          # Allow workflow_dispatch force rebuilds to refresh assets / latest.json.
+          draft: false
           make_latest: true
+          generate_release_notes: true
           files: |
-            release-out/*
+            release-out/latest.json
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -142,6 +142,7 @@ Merging a **version bump** to `main` runs [`.github/workflows/release.yml`](.git
 - Required secret: `TAURI_SIGNING_PRIVATE_KEY`.
 - To retry a failed build without bumping again: **Actions → Release → Run workflow** and enable **force**.
 - Manual tag push (`v*`) also triggers a release.
+- CI ships the **NSIS** Windows installer (what the updater uses). A full local `tauri build` with `targets: "all"` still produces MSI as well.
 
 ### Updater signing (local packs)
 
