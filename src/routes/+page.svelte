@@ -109,7 +109,7 @@
   }
 
   let showWhatsNew = $state(false);
-  const WHATS_NEW_VERSION = "1.4.1";
+  const WHATS_NEW_VERSION = "1.4.2";
 
   type MicLevel = { rms: number; peak: number };
   let micLevel = $state<MicLevel>({ rms: 0, peak: 0 });
@@ -392,14 +392,15 @@
 
 <section class="hero">
   {#if showWhatsNew}
-    <div class="panel whats-new" role="region" aria-label="What's new in 1.4.1">
+    <div class="panel whats-new" role="region" aria-label="What's new in 1.4.2">
       <div class="whats-new-head">
-        <h2 class="whats-new-title">What’s new in 1.4.1</h2>
+        <h2 class="whats-new-title">What’s new in 1.4.2</h2>
         <button type="button" class="btn mini" onclick={dismissWhatsNew}>Dismiss</button>
       </div>
       <ul class="whats-new-list">
         <li>Dictionary preferred spellings and casing now apply with Cohere Transcribe</li>
         <li>Parakeet gets dictionary hotwords when the model supports them</li>
+        <li>Release publishing stays draft until Windows and macOS both finish</li>
       </ul>
     </div>
   {/if}
